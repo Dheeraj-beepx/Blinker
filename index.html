@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Eye Blink &amp; Strain Monitor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <main id="appRoot" class="page">
+    <header class="header">
+      <h1>Eye Blink &amp; Strain Monitor</h1>
+      <div class="header-right">
+        <button
+          id="teachBtn"
+          class="teach-btn"
+          type="button"
+          onclick="toggleTeachPanel()"
+        >
+          How It Works
+        </button>
+        <button
+          id="graphIconBtn"
+          class="round-graph-btn active"
+          type="button"
+          title="Open / Toggle Graph"
+          aria-label="Open or toggle graph"
+          onclick="toggleGraphSection()"
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="20" x2="18" y2="10"></line>
+            <line x1="12" y1="20" x2="12" y2="4"></line>
+            <line x1="6" y1="20" x2="6" y2="14"></line>
+          </svg>
+        </button>
+        <!-- Fullscreen Symbol Button -->
+        <button
+          id="fullscreenBtn"
+          class="icon-circle-btn"
+          type="button"
+          title="Toggle Fullscreen"
+          aria-label="Toggle fullscreen"
+          onclick="toggleFullscreen()"
+        >
+          <!-- Expand Icon -->
+          <svg id="fsExpandSvg" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+          <!-- Exit Fullscreen Icon -->
+          <svg id="fsExitSvg" class="hidden" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 14 10 14 10 20"></polyline>
+            <polyline points="20 10 14 10 14 4"></polyline>
+            <line x1="14" y1="10" x2="21" y2="3"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
+        <span id="stateBadge" class="badge badge-idle">Stopped</span>
+      </div>
+    </header>
+
+    <!-- Collapsible Teaching & Architecture Guide -->
+    <section id="teachPanel" class="card teach-card hidden">
+      <div class="teach-header">
+        <h2>Presentation &amp; Teaching Guide — Blink Detection Pipeline</h2>
+        <span class="teach-tag">MediaPipe + OpenCV + Flask</span>
+      </div>
+
+      <div class="teach-grid">
+        <div class="teach-step">
+          <span class="step-num">1. Capture &amp; Mirror</span>
+          <p>OpenCV captures webcam frames and mirrors them horizontally so movements match natural user feedback.</p>
+        </div>
+        <div class="teach-step">
+          <span class="step-num">2. Eye Landmarks (Both Eyes)</span>
+          <p>MediaPipe FaceLandmarker locates 3 vertical eyelid pairs + 2 horizontal corner points per eye for scale-normalized EAR.</p>
+        </div>
+        <div class="teach-step">
+          <span class="step-num">3. Dip &amp; Recovery Logic</span>
+          <p>A blink triggers when EAR drops (&ge;22% or step &ge;12%), hits a valid trough, and rebounds (&ge;83%) after cooldown.</p>
+        </div>
+        <div class="teach-step">
+          <span class="step-num">4. Continuous Rate &amp; Graphs</span>
+          <p>Total blinks run continuously without resetting; every 60s logs a 1-min result (18–24/min = GOOD, target ~21/min).</p>
+        </div>
+      </div>
+
+      <div class="param-strip">
+        <span><strong>Landmarks:</strong> 3 Pairs + 2 Corners / Eye</span>
+        <span><strong>Drop:</strong> &ge;22% (Step &ge;12%)</span>
+        <span><strong>Recovery:</strong> &ge;83%</span>
+        <span><strong>Cooldown:</strong> 0.10s</span>
+        <span><strong>Healthy Zone:</strong> 18–24/min (Target 21)</span>
+      </div>
+    </section>
+
+    <!-- Main Monitor Card -->
+    <section class="card">
+      <div class="cam-mode-bar">
+        <span class="cam-mode-label">Presenter Camera View:</span>
+        <div class="mode-switch">
+          <button id="modeCleanBtn" class="mode-btn active" onclick="setCamMode('clean')">
+            No Yellow Dots (Clean)
+          </button>
+          <button id="modeDotsBtn" class="mode-btn" onclick="setCamMode('dots')">
+            Show Yellow Eye Dots
+          </button>
+        </div>
+      </div>
+
+      <div class="video-box">
+        <img id="camFeed" src="{{ url_for('video_feed', mode='clean') }}" alt="Webcam Feed" />
+      </div>
+
+      <div class="metrics">
+        <div class="metric">
+          <span id="blinks1m" class="metric-num">0</span>
+          <span class="metric-text">Rolling 1-Min Blinks (Target ~21)</span>
+        </div>
+        <div class="metric">
+          <span id="sinceLast" class="metric-num">0.0s</span>
+          <span class="metric-text">Since Last Blink</span>
+        </div>
+        <div class="metric">
+          <span id="totalBlinks" class="metric-num">0</span>
+          <span class="metric-text">Total Blinks (Continuous)</span>
+        </div>
+      </div>
+
+      <!-- Live EAR & Baseline Strip for Teaching / Live Demo -->
+      <div class="ear-bar">
+        <span>Live EAR: <strong id="liveEar">0.000</strong></span>
+        <span>Open Baseline: <strong id="refEar">0.000</strong></span>
+        <span>60s Evaluation Cycle: <strong id="cycleSec">0s / 60s</strong></span>
+      </div>
+
+      <div class="progress-track">
+        <div id="minuteProgress" class="progress-fill" style="width: 0%;"></div>
+      </div>
+
+      <div id="cautionBanner" class="caution-box mode-baseline">
+        Click Start to begin continuous blink monitoring (1-min result every 60s, target ~21/min)
+      </div>
+
+      <div class="controls">
+        <button id="startBtn" class="btn btn-start" onclick="startTracking()">Start</button>
+        <button id="restartBtn" class="btn btn-restart" onclick="restartTracking()">Restart</button>
+        <button id="stopBtn" class="btn btn-stop" onclick="stopTracking()" disabled>Stop</button>
+      </div>
+    </section>
+
+    <!-- Graph Card -->
+    <section id="graphCard" class="card">
+      <div class="graph-top">
+        <h2>Graphs</h2>
+
+        <!-- Place 1: Graph Type Selector -->
+        <div class="option-group">
+          <span class="option-label">Graph Type</span>
+          <div class="tabs">
+            <button class="tab chart-type-tab active" data-type="bar" onclick="pickGraphType('bar')">Bar</button>
+            <button class="tab chart-type-tab" data-type="line" onclick="pickGraphType('line')">Line</button>
+            <button class="tab chart-type-tab" data-type="area" onclick="pickGraphType('area')">Area</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Place 2: Timeline Selector -->
+      <div class="timeline-bar">
+        <span class="option-label">Timeline</span>
+        <div class="tabs">
+          <button class="tab tf-tab" data-tf="1m" onclick="pickGraph('1m')">1M</button>
+          <button class="tab tf-tab" data-tf="1h" onclick="pickGraph('1h')">1H</button>
+          <button class="tab tf-tab active" data-tf="1d" onclick="pickGraph('1d')">Hours (1D)</button>
+          <button class="tab tf-tab" data-tf="1mo" onclick="pickGraph('1mo')">1MO</button>
+        </div>
+      </div>
+
+      <div class="legend">
+        <span><i class="dot dot-band"></i> GOOD Zone (18–24/min)</span>
+        <span><i class="dot dot-good"></i> GOOD</span>
+        <span><i class="dot dot-bad"></i> CAUTION</span>
+      </div>
+
+      <div class="canvas-holder">
+        <canvas id="barCanvas" width="880" height="340"></canvas>
+        <div id="barTip" class="bar-tip hidden"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let activeTf = "1d";
+    let activeChartType = "bar";
+    let graphVisible = true;
+    let teachVisible = false;
+    let graphPayload = { axis: "Hours of Data (24-Hour Avg from 1m)", points: [] };
+    let hitBoxes = [];
+
+    function isFullscreenNow() {
+      return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    }
+
+    function syncFullscreenUI() {
+      const active = isFullscreenNow();
+      const btn = document.getElementById("fullscreenBtn");
+      const expandSvg = document.getElementById("fsExpandSvg");
+      const exitSvg = document.getElementById("fsExitSvg");
+      btn.classList.toggle("active", active);
+      btn.title = active ? "Exit Fullscreen" : "Enter Fullscreen";
+      expandSvg.classList.toggle("hidden", active);
+      exitSvg.classList.toggle("hidden", !active);
+    }
+
+    async function toggleFullscreen() {
+      const target = document.getElementById("appRoot") || document.documentElement;
+      try {
+        if (!isFullscreenNow()) {
+          if (target.requestFullscreen) {
+            await target.requestFullscreen();
+          } else if (target.webkitRequestFullscreen) {
+            target.webkitRequestFullscreen();
+          }
+        } else {
+          if (document.exitFullscreen) {
+            await document.exitFullscreen();
+          } else if (document.webkitExitFullscreen) {
+            document.webkitExitFullscreen();
+          }
+        }
+      } catch (_) {}
+      syncFullscreenUI();
+    }
+
+    document.addEventListener("fullscreenchange", syncFullscreenUI);
+    document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
+
+    function toggleTeachPanel() {
+      teachVisible = !teachVisible;
+      document.getElementById("teachPanel").classList.toggle("hidden", !teachVisible);
+      document.getElementById("teachBtn").classList.toggle("active", teachVisible);
+    }
+
+    function toggleGraphSection() {
+      graphVisible = !graphVisible;
+      const card = document.getElementById("graphCard");
+      const btn = document.getElementById("graphIconBtn");
+      card.classList.toggle("hidden", !graphVisible);
+      btn.classList.toggle("active", graphVisible);
+      if (graphVisible) {
+        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        refreshGraph();
+      }
+    }
+
+    async function setCamMode(mode) {
+      document.getElementById("modeCleanBtn").classList.toggle("active", mode === "clean");
+      document.getElementById("modeDotsBtn").classList.toggle("active", mode === "dots");
+      document.getElementById("camFeed").src = `/video_feed?mode=${encodeURIComponent(mode)}&t=${Date.now()}`;
+      try {
+        await fetch("/api/mode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode }),
+        });
+      } catch (_) {}
+    }
+
+    async function startTracking() {
+      await fetch("/api/start", { method: "POST" });
+      refreshStatus();
+      refreshGraph();
+    }
+
+    async function restartTracking() {
+      await fetch("/api/restart", { method: "POST" });
+      graphPayload = { axis: "Hours of Data (24-Hour Avg from 1m)", points: [] };
+      renderChart();
+      refreshStatus();
+      refreshGraph();
+    }
+
+    async function stopTracking() {
+      await fetch("/api/stop", { method: "POST" });
+      refreshStatus();
+      refreshGraph();
+    }
+
+    function pickGraphType(type) {
+      activeChartType = type;
+      document.querySelectorAll(".chart-type-tab").forEach((el) => {
+        el.classList.toggle("active", el.dataset.type === type);
+      });
+      renderChart();
+    }
+
+    function pickGraph(tf) {
+      activeTf = tf;
+      document.querySelectorAll(".tf-tab").forEach((el) => {
+        el.classList.toggle("active", el.dataset.tf === tf);
+      });
+      refreshGraph();
+    }
+
+    async function refreshStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const s = await res.json();
+
+        document.getElementById("blinks1m").textContent = s.blinks_1m;
+        document.getElementById("sinceLast").textContent = `${s.since_last.toFixed(1)}s`;
+        document.getElementById("totalBlinks").textContent = s.total_blinks;
+
+        document.getElementById("liveEar").textContent = Number(s.ear || 0).toFixed(3);
+        document.getElementById("refEar").textContent = Number(s.ref_ear || 0).toFixed(3);
+
+        const secInBlock = Number(s.sec_in_block || 0);
+        document.getElementById("cycleSec").textContent = `${secInBlock}s / 60s`;
+        const pct = s.running ? Math.min(100, Math.round((secInBlock / 60) * 100)) : 0;
+        document.getElementById("minuteProgress").style.width = `${pct}%`;
+
+        const banner = document.getElementById("cautionBanner");
+        banner.textContent = s.message;
+        banner.className = `caution-box mode-${s.mode}`;
+
+        const badge = document.getElementById("stateBadge");
+        badge.textContent = s.running ? "Live" : "Stopped";
+        badge.className = `badge ${s.running ? "badge-live" : "badge-idle"}`;
+
+        document.getElementById("startBtn").disabled = s.running;
+        document.getElementById("stopBtn").disabled = !s.running;
+      } catch (_) {}
+    }
+
+    async function refreshGraph() {
+      if (!graphVisible) return;
+      try {
+        const res = await fetch(`/api/chart?tf=${encodeURIComponent(activeTf)}`);
+        graphPayload = await res.json();
+        renderChart();
+      } catch (_) {}
+    }
+
+    function renderChart() {
+      const canvas = document.getElementById("barCanvas");
+      const ctx = canvas.getContext("2d");
+      const pad = { top: 18, right: 20, bottom: 42, left: 46 };
+      const pw = canvas.width - pad.left - pad.right;
+      const ph = canvas.height - pad.top - pad.bottom;
+
+      ctx.fillStyle = "#080d18";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const pts = graphPayload.points || [];
+      const maxY = Math.max(35, ...pts.map((p) => p.rate + 4));
+      const toY = (v) => pad.top + ph - (Math.min(v, maxY) / maxY) * ph;
+
+      const topGood = toY(24);
+      const botGood = toY(18);
+      ctx.fillStyle = "rgba(34, 197, 94, 0.16)";
+      ctx.fillRect(pad.left, topGood, pw, Math.max(2, botGood - topGood));
+
+      const y21 = toY(21);
+      ctx.save();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y21);
+      ctx.lineTo(canvas.width - pad.right, y21);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.font = "11px sans-serif";
+      for (let g = 0; g <= maxY; g += 10) {
+        const gy = toY(g);
+        ctx.strokeStyle = "#1b2942";
+        ctx.beginPath();
+        ctx.moveTo(pad.left, gy);
+        ctx.lineTo(canvas.width - pad.right, gy);
+        ctx.stroke();
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(String(g), 14, gy + 4);
+      }
+
+      hitBoxes = [];
+      if (pts.length > 0) {
+        const stepW = pw / pts.length;
+        const barW = Math.max(6, Math.min(34, stepW * 0.65));
+
+        const coords = pts.map((pt, idx) => {
+          const cx = pad.left + idx * stepW + stepW / 2;
+          const y = toY(pt.rate);
+          return { cx, y, pt, idx };
+        });
+
+        if (activeChartType === "bar") {
+          coords.forEach(({ cx, y, pt, idx }) => {
+            const x = cx - barW / 2;
+            const h = Math.max(2, pad.top + ph - y);
+            ctx.fillStyle = pt.good ? "#22c55e" : "#ef4444";
+            ctx.fillRect(x, y, barW, h);
+            hitBoxes.push({ x, y, w: barW, h, pt });
+
+            if (pts.length <= 16 || idx % Math.ceil(pts.length / 12) === 0) {
+              ctx.fillStyle = "#94a3b8";
+              ctx.fillText(pt.label, cx - 10, canvas.height - 22);
+            }
+          });
+        } else {
+          if (activeChartType === "area") {
+            ctx.beginPath();
+            ctx.moveTo(coords[0].cx, pad.top + ph);
+            coords.forEach(({ cx, y }) => ctx.lineTo(cx, y));
+            ctx.lineTo(coords[coords.length - 1].cx, pad.top + ph);
+            ctx.closePath();
+            ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+            ctx.fill();
+          }
+
+          ctx.beginPath();
+          coords.forEach(({ cx, y }, i) => {
+            if (i === 0) ctx.moveTo(cx, y);
+            else ctx.lineTo(cx, y);
+          });
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          coords.forEach(({ cx, y, pt, idx }) => {
+            ctx.beginPath();
+            ctx.arc(cx, y, 4.5, 0, Math.PI * 2);
+            ctx.fillStyle = pt.good ? "#22c55e" : "#ef4444";
+            ctx.fill();
+            hitBoxes.push({ x: cx - 8, y: y - 8, w: 16, h: 16, pt });
+
+            if (pts.length <= 16 || idx % Math.ceil(pts.length / 12) === 0) {
+              ctx.fillStyle = "#94a3b8";
+              ctx.fillText(pt.label, cx - 10, canvas.height - 22);
+            }
+          });
+        }
+      }
+
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "12px sans-serif";
+      ctx.fillText(graphPayload.axis || "", pad.left + pw / 2 - 80, canvas.height - 5);
+    }
+
+    const canvas = document.getElementById("barCanvas");
+    const tip = document.getElementById("barTip");
+    canvas.addEventListener("mousemove", (e) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = (e.clientX - r.left) * (canvas.width / r.width);
+      const my = (e.clientY - r.top) * (canvas.height / r.height);
+      const hit = hitBoxes.find((b) => mx >= b.x - 2 && mx <= b.x + b.w + 2 && my >= b.y - 2 && my <= b.y + b.h + 2);
+
+      if (hit) {
+        tip.innerHTML = `<strong>${hit.pt.label}</strong><br/>${hit.pt.rate} blinks/min<br/>${hit.pt.good ? "GOOD" : "CAUTION"}`;
+        tip.style.borderColor = hit.pt.good ? "#22c55e" : "#ef4444";
+        tip.style.left = `${e.clientX - r.left + 12}px`;
+        tip.style.top = `${e.clientY - r.top - 10}px`;
+        tip.classList.remove("hidden");
+      } else {
+        tip.classList.add("hidden");
+      }
+    });
+    canvas.addEventListener("mouseleave", () => tip.classList.add("hidden"));
+
+    setInterval(refreshStatus, 500);
+    setInterval(refreshGraph, 2500);
+    refreshStatus();
+    refreshGraph();
+  </script>
+</body>
+</html>
